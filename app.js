@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const $ = id => document.getElementById(id);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
@@ -243,9 +243,10 @@ function drawCard(x, W, H, s) {
   x.fillStyle = g; box(x, l, t, w, h, 3.6 * u); x.fill();
   x.strokeStyle = 'rgba(128,170,220,.75)'; x.lineWidth = .18 * u; x.stroke();
   if (logo) {
-    const k = Math.min(11.6 * u / logo.naturalWidth, 13 * u / logo.naturalHeight), a = logo.naturalWidth * k, b = logo.naturalHeight * k, bh = b + 2 * u;
-    x.fillStyle = '#fff'; box(x, l + 2 * u, t + (h - bh) / 2, 13.4 * u, bh, 1.5 * u); x.fill();
-    x.imageSmoothingQuality = 'high'; x.drawImage(logo, l + 8.7 * u - a / 2, t + (h - b) / 2, a, b);
+    const k = Math.min(13.2 * u / logo.naturalWidth, 15 * u / logo.naturalHeight), a = logo.naturalWidth * k, b = logo.naturalHeight * k;
+    const lx = l + 8.9 * u - a / 2, ly = t + (h - b) / 2;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(logo, lx, ly, a, b);
   } else drawTower(x, l + 9 * u, t + h / 2 - .1 * u, u);
   x.fillStyle = '#12dbe8'; x.fillRect(l + 17.2 * u, t + 3 * u, .6 * u, h - 6 * u);
   let y = t + (h - th) / 2; x.textBaseline = 'middle';
