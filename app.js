@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
@@ -66,11 +66,10 @@ async function lookup(f) {
     }
   } catch {} finally { clearTimeout(t); geoBusy = false; }
 }
-const llText = f => `${f.lat.toFixed(6)}, ${f.lng.toFixed(6)}`;
 function renderLive() {
   const p = fix && nearPlace(fix);
   $('livePlace').textContent = !fix ? gpsMsg : p ? p.title : navigator.onLine ? 'Mencari nama kawasan…' : 'Offline, nama kawasan boleh taip nanti';
-  $('liveLL').textContent = fix ? llText(fix) : '';
+  $('liveLL').textContent = fix ? llNice(fix) : '';
   $('liveAcc').textContent = fix ? `Ketepatan ±${Math.round(fix.acc)} m` + (fix.acc > 50 ? ' (GPS lemah, tunggu kejap)' : '') : '';
   $('btnSnap').disabled = !fix || !stream || busy;
 }
@@ -158,35 +157,57 @@ function wrap(ctx, text, max) {
   if (line) out.push(line);
   return out;
 }
+const llNice = f => `${Math.abs(f.lat).toFixed(6)}° ${f.lat < 0 ? 'S' : 'N'}, ${Math.abs(f.lng).toFixed(6)}° ${f.lng < 0 ? 'W' : 'E'}`;
+function box(x, l, t, w, h, r) { x.beginPath(); x.moveTo(l + r, t); x.arcTo(l + w, t, l + w, t + h, r); x.arcTo(l + w, t + h, l, t + h, r); x.arcTo(l, t + h, l, t, r); x.arcTo(l, t, l + w, t, r); x.closePath(); }
+// Kad putih: logo kiri, maklumat kanan, jalur nota kat bawah.
 function stamp(s) {
   const c = document.createElement('canvas'); c.width = s.src.width; c.height = s.src.height;
   const x = c.getContext('2d'); x.drawImage(s.src, 0, 0);
-  const u = Math.min(c.width, c.height) / 100, m = 3 * u, padd = 2.4 * u, bar = u;
-  const max = c.width - 2 * m - 2 * padd - bar, font = '"Roboto",system-ui,-apple-system,sans-serif';
-  const rows = [];
-  const add = (t, size, weight, color) => {
-    if (!t) return;
-    x.font = `${weight} ${size * u}px ${font}`;
-    for (const l of wrap(x, t, max)) rows.push({ l, size: size * u, f: x.font, color });
+  const u = Math.min(c.width, c.height) / 100, m = 3 * u, pd = 3 * u;
+  const font = '"Roboto",system-ui,-apple-system,sans-serif', NAVY = '#12305c', GREY = '#4a5665';
+  const maxCard = Math.min(c.width - 2 * m, 118 * u);
+  let lw = 0, lh = 0;
+  if (logo) { const k = Math.min(20 * u / logo.naturalWidth, 17 * u / logo.naturalHeight); lw = logo.naturalWidth * k; lh = logo.naturalHeight * k; }
+  const left = logo ? pd + lw + 5 * u : pd + 2 * u;   // mula teks
+  const max = maxCard - left - pd;
+  const block = (list, width) => {
+    const rows = []; let w = 0, h = 0;
+    for (const [t, size, weight, color, gap] of list) {
+      if (!t) continue;
+      if (rows.length) h += (gap || 0) * u;
+      let sz = size * u;
+      x.font = `${weight} ${sz}px ${font}`;
+      let lines = wrap(x, t, width);
+      if (gap === 1.3 && lines.length > 1) { // latlong mesti sebaris
+        sz *= width / x.measureText(t).width * .99; x.font = `${weight} ${sz}px ${font}`; lines = [t];
+      }
+      for (const l of lines) { rows.push({ l, y: h + sz * .64, f: x.font, color }); w = Math.max(w, x.measureText(l).width); h += sz * 1.26; }
+    }
+    return { rows, w, h };
   };
-  add(s.place && s.typed ? s.place + ' (ditaip)' : s.place, 4.6, 700, '#fff');
-  add(s.sub, 3.1, 400, '#e6ece8');
-  add(llText(s.fix), 3.7, 700, '#ffc93c');
-  add(`${timeText(s.when)}  |  ±${Math.round(s.fix.acc)} m`, 3.1, 400, '#e6ece8');
-  add(s.note, 3.3, 600, '#fff');
-  let w = 0, h = 2 * padd;
-  for (const r of rows) { x.font = r.f; w = Math.max(w, x.measureText(r.l).width); h += r.size * 1.32; }
-  const top = c.height - m - h;
-  x.fillStyle = 'rgba(0,0,0,.62)'; x.fillRect(m, top, w + 2 * padd + bar, h);
-  x.fillStyle = '#ffc93c'; x.fillRect(m, top, bar, h);
-  x.textBaseline = 'middle';
-  let y = top + padd;
-  for (const r of rows) { x.font = r.f; x.fillStyle = r.color; x.fillText(r.l, m + bar + padd, y + r.size * .66); y += r.size * 1.32; }
+  const info = block([
+    [s.place && s.typed ? s.place + ' (ditaip)' : s.place, 4.7, 700, '#17202b'],
+    [s.sub, 3, 400, GREY, .3],
+    [llNice(s.fix), 4.1, 700, '#0b62b8', 1.3],
+    [`${timeText(s.when)}  ·  ±${Math.round(s.fix.acc)} m`, 3, 400, GREY, .5]
+  ], max);
+  const note = block([[s.note, 3.3, 600, '#fff']], maxCard - 2 * pd);
+  const w = Math.max(left + info.w + pd, s.note ? note.w + 2 * pd : 0);
+  const main = Math.max(info.h, lh) + 2 * pd, foot = s.note ? note.h + 2.4 * u : 0, h = main + foot;
+  const l = m, t = c.height - m - h;
+  x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 2.5 * u; x.shadowOffsetY = .6 * u;
+  x.fillStyle = '#fff'; box(x, l, t, w, h, 2.2 * u); x.fill(); x.restore();
+  x.save(); box(x, l, t, w, h, 2.2 * u); x.clip();
+  if (foot) { x.fillStyle = NAVY; x.fillRect(l, t + main, w, foot + 1); }
   if (logo) {
-    const k = Math.min(26 * u / logo.naturalWidth, 17 * u / logo.naturalHeight), lw = logo.naturalWidth * k, lh = logo.naturalHeight * k, g = 1.6 * u;
-    x.fillStyle = '#fff'; x.fillRect(m, m, lw + 2 * g, lh + 2 * g);
-    x.imageSmoothingQuality = 'high'; x.drawImage(logo, m + g, m + g, lw, lh);
-  }
+    x.imageSmoothingQuality = 'high'; x.drawImage(logo, l + pd, t + (main - lh) / 2, lw, lh);
+    x.fillStyle = '#d5dbe3'; x.fillRect(l + pd + lw + 2.4 * u, t + pd, .25 * u, main - 2 * pd);
+  } else { x.fillStyle = '#ffc93c'; x.fillRect(l, t, 1.4 * u, main); }
+  x.restore();
+  x.textBaseline = 'middle';
+  const put = (b, px, py) => { for (const r of b.rows) { x.font = r.f; x.fillStyle = r.color; x.fillText(r.l, px, py + r.y); } };
+  put(info, l + left, t + (main - info.h) / 2);
+  put(note, l + pd, t + main + 1.2 * u);
   return c;
 }
 
