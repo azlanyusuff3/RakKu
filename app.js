@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const $ = id => document.getElementById(id);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
@@ -101,6 +101,42 @@ async function startCam() {
 }
 function begin() { show('cam'); store.set('started', '1'); startGPS(); startCam(); }
 
+/* ---------- Logo (dalam phone sahaja, tak masuk repo) ---------- */
+let logo = null;
+function setLogo(url) {
+  return new Promise((ok, no) => {
+    const done = img => {
+      logo = img;
+      for (const id of ['logoLive', 'logoPrev']) { if (img) $(id).src = url; else $(id).removeAttribute('src'); $(id).hidden = !img; }
+      $('logoTxt').hidden = !!img; $('logoDel').hidden = !img; $('btnLogo').classList.toggle('has', !!img);
+      $('logoPick').textContent = img ? 'Tukar logo' : 'Pilih logo';
+      ok();
+    };
+    if (!url) return done(null);
+    const i = new Image(); i.onload = () => done(i); i.onerror = no; i.src = url;
+  });
+}
+$('btnLogo').onclick = () => $('logoDlg').showModal();
+$('logoClose').onclick = () => $('logoDlg').close();
+$('logoPick').onclick = () => $('logoFile').click();
+$('logoDel').onclick = () => { store.set('logo', ''); setLogo(''); };
+$('logoFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const tmp = URL.createObjectURL(f);
+  try {
+    const i = new Image(); i.src = tmp; await i.decode();
+    const k = Math.min(1, 700 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k));
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');
+    await setLogo(url); store.set('logo', url);
+    toast(store.get('logo') === url ? 'Logo disimpan' : 'Logo boleh guna sekarang, tapi tak dapat disimpan untuk lain kali');
+    $('logoDlg').close();
+  } catch { toast('Logo tak boleh dibaca. Cuba fail PNG atau JPG.'); } finally { URL.revokeObjectURL(tmp); }
+};
+setLogo(store.get('logo')).catch(() => {});
+
 /* ---------- Cop ---------- */
 let shot = null, blob = null, blobUrl = null, drawSeq = 0, drawing = Promise.resolve();
 const pad = n => String(n).padStart(2, '0');
@@ -133,7 +169,7 @@ function stamp(s) {
     x.font = `${weight} ${size * u}px ${font}`;
     for (const l of wrap(x, t, max)) rows.push({ l, size: size * u, f: x.font, color });
   };
-  add(s.place, 4.6, 700, '#fff');
+  add(s.place && s.typed ? s.place + ' (ditaip)' : s.place, 4.6, 700, '#fff');
   add(s.sub, 3.1, 400, '#e6ece8');
   add(llText(s.fix), 3.7, 700, '#ffc93c');
   add(`${timeText(s.when)}  |  ±${Math.round(s.fix.acc)} m`, 3.1, 400, '#e6ece8');
@@ -146,6 +182,11 @@ function stamp(s) {
   x.textBaseline = 'middle';
   let y = top + padd;
   for (const r of rows) { x.font = r.f; x.fillStyle = r.color; x.fillText(r.l, m + bar + padd, y + r.size * .66); y += r.size * 1.32; }
+  if (logo) {
+    const k = Math.min(26 * u / logo.naturalWidth, 17 * u / logo.naturalHeight), lw = logo.naturalWidth * k, lh = logo.naturalHeight * k, g = 1.6 * u;
+    x.fillStyle = '#fff'; x.fillRect(m, m, lw + 2 * g, lh + 2 * g);
+    x.imageSmoothingQuality = 'high'; x.drawImage(logo, m + g, m + g, lw, lh);
+  }
   return c;
 }
 
@@ -237,7 +278,7 @@ let editT, dirty = false;
 function applyEdit() {
   dirty = false; if (!shot) return;
   const p = $('placeIn').value.trim();
-  if (p !== shot.place) { shot.place = p; shot.sub = ''; } // alamat auto tak ikut nama yang ditaip sendiri
+  if (p !== shot.place) { shot.place = p; shot.sub = ''; shot.typed = true; } // alamat auto tak ikut nama yang ditaip sendiri
   shot.note = $('noteIn').value.trim(); $('noteCam').value = shot.note; store.set('note', shot.note);
   redraw();
 }

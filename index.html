@@ -34,6 +34,7 @@
       <button id="btnRetry" class="primary">Cuba lagi</button>
       <button id="btnNative" class="ghost">Guna kamera phone</button>
     </div>
+    <button id="btnLogo" class="logobtn" aria-label="Tetapan logo"><img id="logoLive" alt="" hidden><span id="logoTxt">+ Logo</span></button>
     <div class="live">
       <strong id="livePlace">Mencari lokasi…</strong>
       <span id="liveLL"></span>
@@ -67,6 +68,15 @@
   </div>
 </section>
 
+<dialog id="logoDlg" aria-labelledby="logoH">
+  <h2 id="logoH">Logo atas gambar</h2>
+  <img id="logoPrev" alt="Logo sekarang" hidden>
+  <p class="small">Logo disimpan dalam phone ni sahaja. Guna logo organisasi yang kau ada kebenaran untuk guna.</p>
+  <button id="logoPick" class="primary">Pilih logo</button>
+  <button id="logoDel" class="ghost" hidden>Buang logo</button>
+  <button id="logoClose" class="ghost">Tutup</button>
+</dialog>
+<input id="logoFile" type="file" accept="image/*" hidden>
 <input id="native" type="file" accept="image/*" capture="environment" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>
