@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '2.0.0';
 const $ = id => document.getElementById(id);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
@@ -67,12 +67,23 @@ async function lookup(f) {
   } catch {} finally { clearTimeout(t); geoBusy = false; }
 }
 function renderLive() {
-  const p = fix && nearPlace(fix);
-  $('livePlace').textContent = !fix ? gpsMsg : p ? p.title : navigator.onLine ? 'Mencari nama kawasan…' : 'Offline, nama kawasan boleh taip nanti';
-  $('liveLL').textContent = fix ? llNice(fix) : '';
-  $('liveAcc').textContent = fix ? `Ketepatan ±${Math.round(fix.acc)} m` + (fix.acc > 50 ? ' (GPS lemah, tunggu kejap)' : '') : '';
+  $('gpsDot').className = !fix ? '' : fix.acc > 50 ? 'weak' : 'ok';
+  $('gpsTxt').textContent = fix ? `GPS ±${Math.round(fix.acc)} m` : 'GPS';
+  $('gpsMsg').textContent = !fix ? gpsMsg : fix.acc > 50 ? 'GPS lemah, tunggu kejap untuk lebih tepat' : !nearPlace(fix) && !navigator.onLine ? 'Offline. Nama kawasan boleh ditaip lepas snap' : '';
   $('btnSnap').disabled = !fix || !stream || busy;
+  drawLive();
 }
+// Kad dalam kamera dilukis guna fungsi yang sama dengan gambar, jadi apa yang nampak itulah yang dapat.
+function drawLive() {
+  const c = $('live'), r = $('stage').getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 3);
+  if ($('cam').hidden || !r.width) return;
+  c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  if (!fix) return;
+  const p = nearPlace(fix);
+  drawCard(c.getContext('2d'), c.width, c.height, { fix, when: new Date(), place: p ? p.title : '', note: $('noteCam').value.trim() });
+}
+setInterval(drawLive, 5000);
+addEventListener('resize', drawLive);
 
 /* ---------- Kamera ---------- */
 let stream = null, facing = 'environment', busy = false, camSeq = 0;
@@ -106,16 +117,16 @@ function setLogo(url) {
   return new Promise((ok, no) => {
     const done = img => {
       logo = img;
-      for (const id of ['logoLive', 'logoPrev']) { if (img) $(id).src = url; else $(id).removeAttribute('src'); $(id).hidden = !img; }
-      $('logoTxt').hidden = !!img; $('logoDel').hidden = !img; $('btnLogo').classList.toggle('has', !!img);
+      if (img) $('logoPrev').src = url; else $('logoPrev').removeAttribute('src'); $('logoPrev').hidden = !img;
+      $('logoDel').hidden = !img;
       $('logoPick').textContent = img ? 'Tukar logo' : 'Pilih logo';
-      ok();
+      drawLive(); ok();
     };
     if (!url) return done(null);
     const i = new Image(); i.onload = () => done(i); i.onerror = no; i.src = url;
   });
 }
-$('btnLogo').onclick = () => $('logoDlg').showModal();
+$('btnSet').onclick = () => $('logoDlg').showModal();
 $('logoClose').onclick = () => $('logoDlg').close();
 $('logoPick').onclick = () => $('logoFile').click();
 $('logoDel').onclick = () => { store.set('logo', ''); setLogo(''); };
@@ -134,15 +145,10 @@ $('logoFile').onchange = async e => {
     $('logoDlg').close();
   } catch { toast('Logo tak boleh dibaca. Cuba fail PNG atau JPG.'); } finally { URL.revokeObjectURL(tmp); }
 };
-setLogo(store.get('logo')).catch(() => {});
 
 /* ---------- Cop ---------- */
 let shot = null, blob = null, blobUrl = null, drawSeq = 0, drawing = Promise.resolve();
 const pad = n => String(n).padStart(2, '0');
-function timeText(d) {
-  const o = -d.getTimezoneOffset();
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} GMT${o < 0 ? '-' : '+'}${Math.floor(Math.abs(o) / 60)}${o % 60 ? ':' + pad(Math.abs(o) % 60) : ''}`;
-}
 function wrap(ctx, text, max) {
   const out = []; let line = '';
   for (const word of text.split(/\s+/)) {
@@ -157,57 +163,100 @@ function wrap(ctx, text, max) {
   if (line) out.push(line);
   return out;
 }
-const llNice = f => `${Math.abs(f.lat).toFixed(6)}° ${f.lat < 0 ? 'S' : 'N'}, ${Math.abs(f.lng).toFixed(6)}° ${f.lng < 0 ? 'W' : 'E'}`;
+const MONTHS = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogos', 'Sep', 'Okt', 'Nov', 'Dis'];
+const FONT = '"Roboto",system-ui,-apple-system,sans-serif';
 function box(x, l, t, w, h, r) { x.beginPath(); x.moveTo(l + r, t); x.arcTo(l + w, t, l + w, t + h, r); x.arcTo(l + w, t + h, l, t + h, r); x.arcTo(l, t + h, l, t, r); x.arcTo(l, t, l + w, t, r); x.closePath(); }
-// Kad putih: logo kiri, maklumat kanan, jalur nota kat bawah.
+
+/* Mini map: tile OpenStreetMap, hanya kawasan sekitar lokasi semasa. */
+const ZOOM = 16, SPAN = 300, tiles = new Map();
+function tileList(f, ratio) {
+  const n = 256 * 2 ** ZOOM, sin = Math.sin(f.lat * Math.PI / 180);
+  const px = (f.lng + 180) / 360 * n, py = (.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * n;
+  const x0 = px - SPAN / 2, y0 = py - SPAN * ratio * .56, out = []; // pin bawah sikit dari tengah
+  for (let i = Math.floor(x0 / 256); i * 256 < x0 + SPAN; i++) for (let j = Math.floor(y0 / 256); j * 256 < y0 + SPAN * ratio; j++)
+    out.push({ key: `${ZOOM}/${i}/${j}`, dx: i * 256 - x0, dy: j * 256 - y0 });
+  return out;
+}
+function mapReady(f, ratio) {
+  let all = true;
+  for (const { key } of tileList(f, ratio)) {
+    let t = tiles.get(key);
+    if (t && t.ok) continue;
+    all = false;
+    if (!navigator.onLine || (t && (!t.failed || Date.now() - t.failed < 15000))) continue;
+    if (tiles.size > 80) tiles.delete(tiles.keys().next().value);
+    t = { img: new Image(), ok: false, failed: 0 }; tiles.set(key, t);
+    t.img.crossOrigin = 'anonymous';
+    t.img.onload = () => { t.ok = true; drawLive(); if (shot && !shot.hasMap && mapReady(shot.fix, ratio)) redraw(); };
+    t.img.onerror = () => { t.failed = Date.now(); };
+    t.img.src = `https://tile.openstreetmap.org/${key}.png`;
+  }
+  return all;
+}
+function drawMap(x, l, t, w, h, u, f) {
+  const k = w / SPAN;
+  x.save(); box(x, l, t, w, h, 2 * u); x.clip();
+  x.fillStyle = '#e9e6df'; x.fillRect(l, t, w, h); x.imageSmoothingQuality = 'high';
+  for (const { key, dx, dy } of tileList(f, h / w)) x.drawImage(tiles.get(key).img, l + dx * k, t + dy * k, 256 * k + 1, 256 * k + 1);
+  x.font = `500 ${1.45 * u}px ${FONT}`; x.textBaseline = 'middle';
+  const a = '© OpenStreetMap', aw = x.measureText(a).width;
+  x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(l + w - aw - 2 * u, t + h - 2.2 * u, aw + 2 * u, 2.2 * u);
+  x.fillStyle = '#333'; x.fillText(a, l + w - aw - 1.2 * u, t + h - 1.05 * u);
+  const px = l + w / 2, py = t + h * .56, r = 1.75 * u, cy = py - 3.7 * u;
+  x.fillStyle = 'rgba(0,0,0,.3)'; x.beginPath(); x.ellipse(px, py, 1.3 * u, .5 * u, 0, 0, 7); x.fill();
+  x.fillStyle = '#e3202b'; x.strokeStyle = '#9d1018'; x.lineWidth = .18 * u;
+  x.beginPath(); x.arc(px, cy, r, Math.PI * .85, Math.PI * .15); x.quadraticCurveTo(px + .8 * u, cy + 2 * u, px, py); x.quadraticCurveTo(px - .8 * u, cy + 2 * u, px - r * Math.cos(Math.PI * .15), cy + r * Math.sin(Math.PI * .15)); x.closePath(); x.fill(); x.stroke();
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(px, cy, .72 * u, 0, 7); x.fill();
+  x.restore();
+  x.strokeStyle = '#fff'; x.lineWidth = .4 * u; box(x, l, t, w, h, 2 * u); x.stroke();
+}
+function drawTower(x, cx, cy, u) {
+  x.save(); x.translate(cx, cy); x.strokeStyle = x.fillStyle = '#12dbe8'; x.lineWidth = .75 * u; x.lineCap = x.lineJoin = 'round';
+  const L = (...p) => { x.beginPath(); p.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](a * u, b * u)); x.stroke(); };
+  x.beginPath(); x.arc(0, -3.4 * u, .95 * u, 0, 7); x.fill();
+  L([-3.2, 6.6], [0, -3], [3.2, 6.6]); L([-1.1, .4], [1.1, .4]); L([-1.1, .4], [2.2, 3.4], [-3.2, 6.6]); L([1.1, .4], [-2.2, 3.4], [3.2, 6.6]);
+  for (const r of [2.3, 3.8, 5.3]) for (const a of [0, Math.PI]) { x.beginPath(); x.arc(0, -3.4 * u, r * u, a - .75, a + .75); x.stroke(); }
+  x.restore();
+}
+// Kad gelap: logo (atau ikon menara), LAT/LONG, kawasan + masa, mini map.
+function drawCard(x, W, H, s) {
+  const u = Math.min(W, H) / 100, l = 2.4 * u, w = 95.2 * u, mw = 24.8 * u, mh = 18.2 * u;
+  const map = mapReady(s.fix, mh / mw), left = 20 * u, max = w - left - (map ? mw + 4 * u : 3 * u);
+  const rows = [], fits = (t, f) => { x.font = f; return x.measureText(t).width; };
+  const add = (t, size, weight, color, gap = 0, one = false) => {
+    let z = size * u, f = `${weight} ${z}px ${FONT}`; const tw = fits(t, f);
+    if (one && tw > max) { z *= max / tw * .995; f = `${weight} ${z}px ${FONT}`; }
+    x.font = f;
+    for (const line of one ? [t] : wrap(x, t, max)) { rows.push({ line, f, z, color, gap: gap * u }); gap = 0; }
+  };
+  const { lat, lng, acc } = s.fix, d = s.when;
+  add(`LAT ${Math.abs(lat).toFixed(6)}° ${lat < 0 ? 'S' : 'N'}`, 4.4, 700, '#fff', 0, true);
+  add(`LONG ${Math.abs(lng).toFixed(6)}° ${lng < 0 ? 'W' : 'E'}`, 4.4, 700, '#fff', 0, true);
+  const place = s.place ? s.place + (s.typed ? ' (ditaip)' : '') : '';
+  const when = `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} • ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const full = place ? `${place} • ${when}` : when;
+  if (fits(full, `600 ${2.95 * u}px ${FONT}`) * .82 <= max) add(full, 2.95, 600, '#fff', .3, true);
+  else { add(place, 2.95, 600, '#fff', .3); add(when, 2.7, 500, '#fff'); }
+  add(`GPS ±${Math.round(acc)} m` + (s.note ? ` • ${s.note}` : ''), 2.35, 500, '#b9cbe2', .3);
+  const th = rows.reduce((n, r) => n + r.gap + r.z * 1.2, 0), h = Math.max(th + 3 * u, 21 * u), t = H - 1.7 * u - h;
+  const g = x.createLinearGradient(0, t, 0, t + h); g.addColorStop(0, 'rgba(30,52,82,.93)'); g.addColorStop(1, 'rgba(13,23,40,.95)');
+  x.fillStyle = g; box(x, l, t, w, h, 3.6 * u); x.fill();
+  x.strokeStyle = 'rgba(128,170,220,.75)'; x.lineWidth = .18 * u; x.stroke();
+  if (logo) {
+    const k = Math.min(11.6 * u / logo.naturalWidth, 13 * u / logo.naturalHeight), a = logo.naturalWidth * k, b = logo.naturalHeight * k, bh = b + 2 * u;
+    x.fillStyle = '#fff'; box(x, l + 2 * u, t + (h - bh) / 2, 13.4 * u, bh, 1.5 * u); x.fill();
+    x.imageSmoothingQuality = 'high'; x.drawImage(logo, l + 8.7 * u - a / 2, t + (h - b) / 2, a, b);
+  } else drawTower(x, l + 9 * u, t + h / 2 - .1 * u, u);
+  x.fillStyle = '#12dbe8'; x.fillRect(l + 17.2 * u, t + 3 * u, .6 * u, h - 6 * u);
+  let y = t + (h - th) / 2; x.textBaseline = 'middle';
+  for (const r of rows) { y += r.gap; x.font = r.f; x.fillStyle = r.color; x.fillText(r.line, l + left, y + r.z * .62); y += r.z * 1.2; }
+  if (map) drawMap(x, l + w - mw - 1.9 * u, t + (h - mh) / 2, mw, mh, u, s.fix);
+  return map;
+}
 function stamp(s) {
   const c = document.createElement('canvas'); c.width = s.src.width; c.height = s.src.height;
   const x = c.getContext('2d'); x.drawImage(s.src, 0, 0);
-  const u = Math.min(c.width, c.height) / 100, m = 3 * u, pd = 3 * u;
-  const font = '"Roboto",system-ui,-apple-system,sans-serif', NAVY = '#12305c', GREY = '#4a5665';
-  const maxCard = Math.min(c.width - 2 * m, 118 * u);
-  let lw = 0, lh = 0;
-  if (logo) { const k = Math.min(20 * u / logo.naturalWidth, 17 * u / logo.naturalHeight); lw = logo.naturalWidth * k; lh = logo.naturalHeight * k; }
-  const left = logo ? pd + lw + 5 * u : pd + 2 * u;   // mula teks
-  const max = maxCard - left - pd;
-  const block = (list, width) => {
-    const rows = []; let w = 0, h = 0;
-    for (const [t, size, weight, color, gap] of list) {
-      if (!t) continue;
-      if (rows.length) h += (gap || 0) * u;
-      let sz = size * u;
-      x.font = `${weight} ${sz}px ${font}`;
-      let lines = wrap(x, t, width);
-      if (gap === 1.3 && lines.length > 1) { // latlong mesti sebaris
-        sz *= width / x.measureText(t).width * .99; x.font = `${weight} ${sz}px ${font}`; lines = [t];
-      }
-      for (const l of lines) { rows.push({ l, y: h + sz * .64, f: x.font, color }); w = Math.max(w, x.measureText(l).width); h += sz * 1.26; }
-    }
-    return { rows, w, h };
-  };
-  const info = block([
-    [s.place && s.typed ? s.place + ' (ditaip)' : s.place, 4.7, 700, '#17202b'],
-    [s.sub, 3, 400, GREY, .3],
-    [llNice(s.fix), 4.1, 700, '#0b62b8', 1.3],
-    [`${timeText(s.when)}  ·  ±${Math.round(s.fix.acc)} m`, 3, 400, GREY, .5]
-  ], max);
-  const note = block([[s.note, 3.3, 600, '#fff']], maxCard - 2 * pd);
-  const w = Math.max(left + info.w + pd, s.note ? note.w + 2 * pd : 0);
-  const main = Math.max(info.h, lh) + 2 * pd, foot = s.note ? note.h + 2.4 * u : 0, h = main + foot;
-  const l = m, t = c.height - m - h;
-  x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 2.5 * u; x.shadowOffsetY = .6 * u;
-  x.fillStyle = '#fff'; box(x, l, t, w, h, 2.2 * u); x.fill(); x.restore();
-  x.save(); box(x, l, t, w, h, 2.2 * u); x.clip();
-  if (foot) { x.fillStyle = NAVY; x.fillRect(l, t + main, w, foot + 1); }
-  if (logo) {
-    x.imageSmoothingQuality = 'high'; x.drawImage(logo, l + pd, t + (main - lh) / 2, lw, lh);
-    x.fillStyle = '#d5dbe3'; x.fillRect(l + pd + lw + 2.4 * u, t + pd, .25 * u, main - 2 * pd);
-  } else { x.fillStyle = '#ffc93c'; x.fillRect(l, t, 1.4 * u, main); }
-  x.restore();
-  x.textBaseline = 'middle';
-  const put = (b, px, py) => { for (const r of b.rows) { x.font = r.f; x.fillStyle = r.color; x.fillText(r.l, px, py + r.y); } };
-  put(info, l + left, t + (main - info.h) / 2);
-  put(note, l + pd, t + main + 1.2 * u);
+  s.hasMap = drawCard(x, c.width, c.height, s);
   return c;
 }
 
@@ -265,13 +314,16 @@ async function snap() {
   if (busy || !stream || !v.videoWidth) return;
   busy = true; renderLive();
   try {
-    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0);
+    // Potong ikut apa yang nampak dalam skrin
+    const r = $('stage').getBoundingClientRect(), k = Math.min(v.videoWidth / r.width, v.videoHeight / r.height);
+    const w = Math.round(r.width * k), h = Math.round(r.height * k), c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, w, h);
     await useShot(c, new Date());
   } finally { busy = false; renderLive(); }
 }
-function backToCam() { shot = null; blob = null; drawSeq++; show('cam'); startCam(); }
+function backToCam() { shot = null; blob = null; drawSeq++; show('cam'); renderLive(); startCam(); }
 
+let lastUrl = null;
 async function save() {
   const b = $('btnSave'); b.disabled = true;
   try {
@@ -288,6 +340,8 @@ async function save() {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       toast('Masuk folder Download, tengok dalam gallery');
     }
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(blob); $('lastImg').src = $('lastBig').src = lastUrl; $('lastImg').hidden = false; $('btnLast').disabled = false;
     backToCam();
   } catch (e) {
     if (e?.name !== 'AbortError') toast('Tak dapat simpan. Tekan Simpan sekali lagi.');
@@ -305,7 +359,10 @@ function applyEdit() {
 }
 for (const id of ['placeIn', 'noteIn']) $(id).oninput = () => { dirty = true; clearTimeout(editT); editT = setTimeout(applyEdit, 350); };
 $('noteCam').value = store.get('note');
-$('noteCam').oninput = e => store.set('note', e.target.value.trim());
+$('noteCam').oninput = e => { store.set('note', e.target.value.trim()); drawLive(); };
+setLogo(store.get('logo')).catch(() => {});
+$('btnLast').onclick = () => $('lastDlg').showModal();
+$('lastClose').onclick = () => $('lastDlg').close();
 $('btnStart').onclick = begin;
 $('btnRetry').onclick = startCam;
 $('btnSnap').onclick = snap;
