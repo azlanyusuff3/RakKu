@@ -60,3 +60,6 @@ dialog img{align-self:center;max-width:180px;max-height:130px;background:#fff;pa
  #gps{flex-direction:column;font-size:12px;width:60px;text-align:center}
  .bar{flex-direction:column-reverse;padding:16px 12px}
 }
+.check{display:flex;align-items:center;gap:10px;min-height:44px}
+.check input{width:22px;height:22px;accent-color:var(--mark)}
+dialog{max-height:92dvh;overflow:auto}

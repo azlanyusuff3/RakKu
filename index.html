@@ -68,9 +68,13 @@
 
 <dialog id="logoDlg" aria-labelledby="logoH">
   <h2 id="logoH">Tetapan</h2>
-  <label>Nota audit (keluar atas gambar)
-    <input id="noteCam" type="text" maxlength="80" placeholder="Contoh: Audit Wireless BAS 01" autocomplete="off">
+  <label>Nota (keluar atas gambar)
+    <input id="noteCam" type="text" maxlength="80" placeholder="Contoh: no. aduan atau nama site" autocomplete="off">
   </label>
+  <label>Nama pegawai (pilihan)
+    <input id="byIn" type="text" maxlength="40" autocomplete="off">
+  </label>
+  <label class="check"><input id="keepOrig" type="checkbox"> Simpan gambar asal (tanpa cop) sekali</label>
   <img id="logoPrev" alt="Logo sekarang" hidden>
   <p class="small">Tanpa logo, ikon menara akan keluar. Logo disimpan dalam phone ni sahaja. Guna logo organisasi yang kau ada kebenaran untuk guna.</p>
   <button id="logoPick" class="primary">Pilih logo</button>

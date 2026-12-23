@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const $ = id => document.getElementById(id);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
@@ -80,7 +80,7 @@ function drawLive() {
   c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
   if (!fix) return;
   const p = nearPlace(fix);
-  drawCard(c.getContext('2d'), c.width, c.height, { fix, when: new Date(), place: p ? p.title : '', note: $('noteCam').value.trim() });
+  drawCard(c.getContext('2d'), c.width, c.height, { fix, when: new Date(), place: p ? p.title : '', note: $('noteCam').value.trim(), by: $('byIn').value.trim() });
 }
 setInterval(drawLive, 5000);
 addEventListener('resize', drawLive);
@@ -237,7 +237,7 @@ function drawCard(x, W, H, s) {
   const full = place ? `${place} • ${when}` : when;
   if (fits(full, `600 ${2.95 * u}px ${FONT}`) * .82 <= max) add(full, 2.95, 600, '#fff', .3, true);
   else { add(place, 2.95, 600, '#fff', .3); add(when, 2.7, 500, '#fff'); }
-  add(`GPS ±${Math.round(acc)} m` + (s.note ? ` • ${s.note}` : ''), 2.35, 500, '#b9cbe2', .3);
+  add(`GPS ±${Math.round(acc)} m` + (s.note ? ` • ${s.note}` : '') + (s.by ? ` • ${s.by}` : ''), 2.35, 500, '#b9cbe2', .3);
   const th = rows.reduce((n, r) => n + r.gap + r.z * 1.2, 0), h = Math.max(th + 3 * u, 21 * u), t = H - 1.7 * u - h;
   const g = x.createLinearGradient(0, t, 0, t + h); g.addColorStop(0, 'rgba(30,52,82,.93)'); g.addColorStop(1, 'rgba(13,23,40,.95)');
   x.fillStyle = g; box(x, l, t, w, h, 3.6 * u); x.fill();
@@ -285,14 +285,25 @@ function exifSegment(f, d) {
   const body = [...enc('Exif'), 0, 0x4d, 0x4d, 0, 42, ...n4(8), ...ifd(8, zero), ...exif, ...gps];
   return new Uint8Array([0xff, 0xe1, ...n2(body.length + 2), ...body]);
 }
+async function toJpeg(c, s, q) {
+  const raw = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+  if (!raw) throw new Error('jpeg');
+  return new Blob([raw.slice(0, 2), exifSegment(s.fix, s.when), raw.slice(2)], { type: 'image/jpeg' });
+}
+// Gambar tanpa cop. Sediakan awal supaya share sheet iPhone boleh buka terus bila tekan Simpan.
+async function makeOriginal(s) {
+  const c = document.createElement('canvas'); c.width = s.src.width; c.height = s.src.height;
+  c.getContext('2d').drawImage(s.src, 0, 0);
+  s.original = await toJpeg(c, s, .95);
+}
 function redraw() {
   const seq = ++drawSeq, s = shot;
   drawing = (async () => {
     const c = stamp(s);
-    const raw = await new Promise(r => c.toBlob(r, 'image/jpeg', .93));
-    if (!raw) throw new Error('jpeg');
+    const out = await toJpeg(c, s, .93);
+    if ($('keepOrig').checked && !s.original) await makeOriginal(s);
     if (seq !== drawSeq) return shot === s ? drawing : undefined;
-    blob = new Blob([raw.slice(0, 2), exifSegment(s.fix, s.when), raw.slice(2)], { type: 'image/jpeg' });
+    blob = out;
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     $('shot').src = blobUrl = URL.createObjectURL(blob);
   })();
@@ -304,7 +315,7 @@ async function useShot(src, when) {
   try { f = await freshFix(); } catch { return toast('GPS tak dapat lokasi terkini. Gambar tak dicop, cuba lagi.'); }
   const p = nearPlace(f);
   blob = null;
-  shot = { src, when, fix: { ...f }, place: p ? p.title : '', sub: p ? p.sub : '', note: $('noteCam').value.trim() };
+  shot = { src, when, fix: { ...f }, place: p ? p.title : '', sub: p ? p.sub : '', note: $('noteCam').value.trim(), by: $('byIn').value.trim() };
   if (!p) lookup(f);
   $('placeIn').value = shot.place; $('noteIn').value = shot.note;
   try { await redraw(); } catch { shot = null; return; }
@@ -330,16 +341,20 @@ async function save() {
   try {
     clearTimeout(editT); if (dirty) { applyEdit(); } await drawing;
     const d = shot.when;
-    const name = `CopLokasi_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.jpg`;
-    const file = new File([blob], name, { type: 'image/jpeg' });
-    if (isIOS && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file] });
+    const name = `CopLokasi_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    const files = [new File([blob], name + '.jpg', { type: 'image/jpeg' })];
+    if (shot.original) files.push(new File([shot.original], name + '_asal.jpg', { type: 'image/jpeg' }));
+    if (isIOS && navigator.canShare?.({ files })) {
+      await navigator.share({ files });
       toast('Siap');
     } else {
-      const url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      toast('Masuk folder Download, tengok dalam gallery');
+      for (const [n, file] of files.entries()) {
+        if (n) await new Promise(r => setTimeout(r, 400)); // browser kadang abaikan download serentak
+        const url = URL.createObjectURL(file), a = document.createElement('a');
+        a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+      toast(files.length > 1 ? '2 gambar masuk folder Download: bercop dan asal' : 'Masuk folder Download, tengok dalam gallery');
     }
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(blob); $('lastImg').src = $('lastBig').src = lastUrl; $('lastImg').hidden = false; $('btnLast').disabled = false;
@@ -364,6 +379,10 @@ $('noteCam').oninput = e => { store.set('note', e.target.value.trim()); drawLive
 setLogo(store.get('logo')).catch(() => {});
 $('btnLast').onclick = () => $('lastDlg').showModal();
 $('lastClose').onclick = () => $('lastDlg').close();
+$('byIn').value = store.get('by');
+$('byIn').oninput = e => { store.set('by', e.target.value.trim()); drawLive(); };
+$('keepOrig').checked = store.get('orig') !== '0';
+$('keepOrig').onchange = e => store.set('orig', e.target.checked ? '1' : '0');
 $('btnStart').onclick = begin;
 $('btnRetry').onclick = startCam;
 $('btnSnap').onclick = snap;

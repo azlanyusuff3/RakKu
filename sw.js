@@ -1,4 +1,4 @@
-const CACHE = 'coplokasi-2.0.1';
+const CACHE = 'coplokasi-2.1.0';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE))); });
 // Domain github.io dikongsi dengan app lain, jadi buang cache app ni (dan RakKu lama) sahaja.
