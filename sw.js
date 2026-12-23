@@ -1,43 +1,21 @@
-const CACHE = 'rakku-v2.1.0-shell';
-const CORE = [
-  './', './index.html', './manifest.webmanifest', './src/style.css', './src/main.js',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'
-];
-const PDF_ENGINE = [
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
-];
-self.addEventListener('install', event => {
-  self.skipWaiting();
-  event.waitUntil((async () => {
-    const cache = await caches.open(CACHE);
-    await cache.addAll(CORE);
-    // PDF engine is optional for the shell: cache it when network is available,
-    // but never let a CDN hiccup break RakKu offline installation.
-    await Promise.allSettled(PDF_ENGINE.map(url => cache.add(url)));
-  })());
-});
-self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
-    await self.clients.claim();
-  })());
-});
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
-  event.respondWith((async () => {
-    const cached = await caches.match(event.request);
-    if (cached) return cached;
+const CACHE = 'coplokasi-1.0.0';
+const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE))); });
+// Domain github.io dikongsi dengan app lain, jadi buang cache app ni (dan RakKu lama) sahaja.
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (/^(coplokasi|rakku)-/.test(k) && k !== CACHE) await caches.delete(k);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE);
     try {
-      const fresh = await fetch(event.request);
-      if (fresh && fresh.ok && new URL(event.request.url).origin === location.origin) {
-        const cache = await caches.open(CACHE);
-        cache.put(event.request, fresh.clone());
-      }
-      return fresh;
+      const r = await fetch(e.request, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
+      if (r.ok) c.put(e.request, r.clone());
+      return r;
     } catch {
-      if (event.request.mode === 'navigate') return caches.match('./index.html');
-      return new Response('', {status: 503, statusText: 'Offline'});
+      return await c.match(e.request, { ignoreSearch: true }) || (e.request.mode === 'navigate' ? await c.match('index.html') : null) || Response.error();
     }
   })());
 });
